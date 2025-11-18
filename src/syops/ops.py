@@ -1,31 +1,28 @@
-'''
+"""
 Copyright (C) 2022 Guangyao Chen - All Rights Reserved
  * You may use, distribute and modify this code under the
  * terms of the MIT license.
  * You should have received a copy of the MIT license with
  * this file. If not visit https://opensource.org/licenses/MIT
-'''
+"""
 
-import torch
 import numpy as np
 import torch.nn as nn
-try:
-    from spikingjelly.clock_driven.neuron import MultiStepIFNode, MultiStepLIFNode, IFNode, LIFNode, MultiStepParametricLIFNode, ParametricLIFNode
-except:
-    from spikingjelly.activation_based.neuron import MultiStepIFNode, MultiStepLIFNode, IFNode, LIFNode, MultiStepParametricLIFNode, ParametricLIFNode
+from spikingjelly.activation_based.neuron import IFNode, LIFNode, ParametricLIFNode
 
 
 def spike_rate(inp):
     # T = inp.shape[1]
     num = inp.unique()
-    if len(num) <= 2 and inp.max() <= 1 and inp.min() >= 0: 
+    if len(num) <= 2 and inp.max() <= 1 and inp.min() >= 0:
         spike = True
         spike_rate = (inp.sum() / inp.numel()).item()
-    else: 
+    else:
         spike = False
         spike_rate = 1
 
     return spike, spike_rate
+
 
 def empty_syops_counter_hook(module, input, output):
     module.__syops__ += np.array([0.0, 0.0, 0.0, 0.0])
@@ -48,6 +45,7 @@ def upsample_syops_counter_hook(module, input, output):
 
     module.__syops__[3] += rate * 100
 
+
 def relu_syops_counter_hook(module, input, output):
     active_elements_count = output.numel()
     module.__syops__[0] += int(active_elements_count)
@@ -61,6 +59,7 @@ def relu_syops_counter_hook(module, input, output):
 
     module.__syops__[3] += rate * 100
 
+
 def IF_syops_counter_hook(module, input, output):
     active_elements_count = input[0].numel()
     module.__syops__[0] += int(active_elements_count)
@@ -68,6 +67,7 @@ def IF_syops_counter_hook(module, input, output):
     spike, rate = spike_rate(output[0])
     module.__syops__[1] += int(active_elements_count)
     module.__syops__[3] += rate * 100
+
 
 def LIF_syops_counter_hook(module, input, output):
     active_elements_count = input[0].numel()
@@ -78,6 +78,7 @@ def LIF_syops_counter_hook(module, input, output):
     # module.__syops__[2] += int(active_elements_count)
     module.__syops__[3] += rate * 100
 
+
 def linear_syops_counter_hook(module, input, output):
     input = input[0]
     spike, rate = spike_rate(input)
@@ -87,7 +88,9 @@ def linear_syops_counter_hook(module, input, output):
     module.__syops__[0] += int(np.prod(input.shape) * output_last_dim + bias_syops)
 
     if spike:
-        module.__syops__[1] += int(np.prod(input.shape) * output_last_dim + bias_syops) * rate
+        module.__syops__[1] += (
+            int(np.prod(input.shape) * output_last_dim + bias_syops) * rate
+        )
     else:
         module.__syops__[2] += int(np.prod(input.shape) * output_last_dim + bias_syops)
 
@@ -97,7 +100,7 @@ def linear_syops_counter_hook(module, input, output):
 def pool_syops_counter_hook(module, input, output):
     input = input[0]
     spike, rate = spike_rate(input)
-    module.__syops__[0] += int(np.prod(input.shape)) 
+    module.__syops__[0] += int(np.prod(input.shape))
 
     if spike:
         module.__syops__[1] += int(np.prod(input.shape)) * rate
@@ -105,6 +108,7 @@ def pool_syops_counter_hook(module, input, output):
         module.__syops__[2] += int(np.prod(input.shape))
 
     module.__syops__[3] += rate * 100
+
 
 def bn_syops_counter_hook(module, input, output):
     input = input[0]
@@ -118,7 +122,7 @@ def bn_syops_counter_hook(module, input, output):
         module.__syops__[1] += int(batch_syops) * rate
     else:
         module.__syops__[2] += int(batch_syops)
-    
+
     module.__syops__[3] += rate * 100
 
 
@@ -136,8 +140,9 @@ def conv_syops_counter_hook(conv_module, input, output):
     groups = conv_module.groups
 
     filters_per_channel = out_channels // groups
-    conv_per_position_syops = int(np.prod(kernel_dims)) * \
-        in_channels * filters_per_channel
+    conv_per_position_syops = (
+        int(np.prod(kernel_dims)) * in_channels * filters_per_channel
+    )
 
     active_elements_count = batch_size * int(np.prod(output_dims))
 
@@ -146,7 +151,6 @@ def conv_syops_counter_hook(conv_module, input, output):
     bias_syops = 0
 
     if conv_module.bias is not None:
-
         bias_syops = out_channels * active_elements_count
 
     overall_syops = overall_conv_syops + bias_syops
@@ -163,9 +167,9 @@ def conv_syops_counter_hook(conv_module, input, output):
 
 def rnn_syops(syops, rnn_module, w_ih, w_hh, input_size):
     # matrix matrix mult ih state and internal state
-    syops += w_ih.shape[0]*w_ih.shape[1]
+    syops += w_ih.shape[0] * w_ih.shape[1]
     # matrix matrix mult hh state and internal state
-    syops += w_hh.shape[0]*w_hh.shape[1]
+    syops += w_hh.shape[0] * w_hh.shape[1]
     if isinstance(rnn_module, (nn.RNN, nn.RNNCell)):
         # add both operations
         syops += rnn_module.hidden_size
@@ -173,16 +177,20 @@ def rnn_syops(syops, rnn_module, w_ih, w_hh, input_size):
         # hadamard of r
         syops += rnn_module.hidden_size
         # adding operations from both states
-        syops += rnn_module.hidden_size*3
+        syops += rnn_module.hidden_size * 3
         # last two hadamard product and add
-        syops += rnn_module.hidden_size*3
+        syops += rnn_module.hidden_size * 3
     elif isinstance(rnn_module, (nn.LSTM, nn.LSTMCell)):
         # adding operations from both states
-        syops += rnn_module.hidden_size*4
+        syops += rnn_module.hidden_size * 4
         # two hadamard product and add for C state
-        syops += rnn_module.hidden_size + rnn_module.hidden_size + rnn_module.hidden_size
+        syops += (
+            rnn_module.hidden_size + rnn_module.hidden_size + rnn_module.hidden_size
+        )
         # final hadamard
-        syops += rnn_module.hidden_size + rnn_module.hidden_size + rnn_module.hidden_size
+        syops += (
+            rnn_module.hidden_size + rnn_module.hidden_size + rnn_module.hidden_size
+        )
     return syops
 
 
@@ -200,16 +208,16 @@ def rnn_syops_counter_hook(rnn_module, input, output):
     num_layers = rnn_module.num_layers
 
     for i in range(num_layers):
-        w_ih = rnn_module.__getattr__('weight_ih_l' + str(i))
-        w_hh = rnn_module.__getattr__('weight_hh_l' + str(i))
+        w_ih = rnn_module.__getattr__("weight_ih_l" + str(i))
+        w_hh = rnn_module.__getattr__("weight_hh_l" + str(i))
         if i == 0:
             input_size = rnn_module.input_size
         else:
             input_size = rnn_module.hidden_size
         syops = rnn_syops(syops, rnn_module, w_ih, w_hh, input_size)
         if rnn_module.bias:
-            b_ih = rnn_module.__getattr__('bias_ih_l' + str(i))
-            b_hh = rnn_module.__getattr__('bias_hh_l' + str(i))
+            b_ih = rnn_module.__getattr__("bias_ih_l" + str(i))
+            b_hh = rnn_module.__getattr__("bias_hh_l" + str(i))
             syops += b_ih.shape[0] + b_hh.shape[0]
 
     syops *= batch_size
@@ -218,17 +226,18 @@ def rnn_syops_counter_hook(rnn_module, input, output):
         syops *= 2
     rnn_module.__syops__[0] += int(syops)
 
+
 def rnn_cell_syops_counter_hook(rnn_cell_module, input, output):
     syops = 0
     inp = input[0]
     batch_size = inp.shape[0]
-    w_ih = rnn_cell_module.__getattr__('weight_ih')
-    w_hh = rnn_cell_module.__getattr__('weight_hh')
+    w_ih = rnn_cell_module.__getattr__("weight_ih")
+    w_hh = rnn_cell_module.__getattr__("weight_hh")
     input_size = inp.shape[1]
     syops = rnn_syops(syops, rnn_cell_module, w_ih, w_hh, input_size)
     if rnn_cell_module.bias:
-        b_ih = rnn_cell_module.__getattr__('bias_ih')
-        b_hh = rnn_cell_module.__getattr__('bias_hh')
+        b_ih = rnn_cell_module.__getattr__("bias_ih")
+        b_hh = rnn_cell_module.__getattr__("bias_hh")
         syops += b_ih.shape[0] + b_hh.shape[0]
 
     syops *= batch_size
@@ -240,8 +249,11 @@ def multihead_attention_counter_hook(multihead_attention_module, input, output):
 
     q, k, v = input
 
-    batch_first = multihead_attention_module.batch_first \
-        if hasattr(multihead_attention_module, 'batch_first') else False
+    batch_first = (
+        multihead_attention_module.batch_first
+        if hasattr(multihead_attention_module, "batch_first")
+        else False
+    )
     if batch_first:
         batch_size = q.shape[0]
         len_idx = 1
@@ -331,17 +343,12 @@ MODULES_MAPPING = {
     nn.BatchNorm1d: bn_syops_counter_hook,
     nn.BatchNorm2d: bn_syops_counter_hook,
     nn.BatchNorm3d: bn_syops_counter_hook,
-
     # Neuron IF
-    MultiStepIFNode: IF_syops_counter_hook,
     IFNode: IF_syops_counter_hook,
     # Neuron LIF
-    MultiStepLIFNode: LIF_syops_counter_hook,
     LIFNode: LIF_syops_counter_hook,
     # Neuron PLIF
-    MultiStepParametricLIFNode: LIF_syops_counter_hook,
     ParametricLIFNode: LIF_syops_counter_hook,
-
     nn.InstanceNorm1d: bn_syops_counter_hook,
     nn.InstanceNorm2d: bn_syops_counter_hook,
     nn.InstanceNorm3d: bn_syops_counter_hook,
@@ -361,8 +368,8 @@ MODULES_MAPPING = {
     nn.RNNCell: rnn_cell_syops_counter_hook,
     nn.LSTMCell: rnn_cell_syops_counter_hook,
     nn.GRUCell: rnn_cell_syops_counter_hook,
-    nn.MultiheadAttention: multihead_attention_counter_hook
+    nn.MultiheadAttention: multihead_attention_counter_hook,
 }
 
-if hasattr(nn, 'GELU'):
-    MODULES_MAPPING[nn.GELU] = relu_syops_counter_hook
+if hasattr(nn, "GELU"):
+    MODULES_MAPPING[nn.GELU] = relu_syops_counter_hook  # pyright: ignore[reportArgumentType]
